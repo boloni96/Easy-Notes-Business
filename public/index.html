@@ -1,0 +1,1415 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EasyNotes Business - Gestão de Equipa Técnica</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            scroll-behavior: smooth;
+        }
+        .section-padding {
+            padding: 80px 24px;
+        }
+        .sidebar {
+            width: 256px;
+            min-height: 100vh;
+        }
+        @media (max-width: 768px) {
+            .sidebar {
+                width: 100%;
+                min-height: auto;
+                position: relative;
+            }
+        }
+        .active-link {
+            background-color: #e0e7ff; /* Tailwind indigo-100 */
+            color: #4338ca; /* Tailwind indigo-700 */
+            font-weight: 600;
+        }
+        .btn-disabled {
+            background-color: #e5e7eb; /* Tailwind gray-200 */
+            color: #9ca3af; /* Tailwind gray-400 */
+            cursor: not-allowed;
+        }
+        .dashboard-container {
+            display: flex;
+            min-height: 100vh;
+            padding-top: 64px;
+        }
+        .dashboard-content {
+            flex-grow: 1;
+            padding: 2rem;
+        }
+        /* Estilo para a imagem de fundo da secção Home */
+        .home-bg {
+            background-image: url('https://placehold.co/1920x1080/0f172a/6b7280?text=Gest%C3%A3o+de+Equipas+T%C3%A9cnicas+e+Geolocaliza%C3%A7%C3%A3o');
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed; /* Efeito de parallax */
+            position: relative;
+            z-index: 0;
+        }
+        /* Sobreposição escura para o texto */
+        .home-bg::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(13, 17, 23, 0.7); /* Cor escura com transparência */
+            z-index: 1;
+        }
+        .home-content {
+            position: relative;
+            z-index: 2;
+        }
+    </style>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, addDoc, getDocs, onSnapshot, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+
+        // Variáveis globais de ambiente
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        const apiKey = ""; // API Key para a API Gemini
+
+        setLogLevel('debug');
+
+        // Inicialização do Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        
+        // Variáveis de controlo da UI
+        const sections = ['home', 'features', 'about-us', 'pricing', 'contact', 'register', 'login', 'demo', 'dashboard', 'invite-register'];
+        let activeDashboardSection = 'dashboard-main';
+        let technicians = [];
+        let tasks = [];
+        let companyData = null; // Dados do TENANT
+        let userData = null; // Dados do USUÁRIO
+
+        // Autentica o utilizador inicial
+        async function authenticateUser() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                }
+                console.log("Autenticação Firebase bem-sucedida.");
+            } catch (error) {
+                console.error("Erro na autenticação Firebase:", error);
+            }
+        }
+        
+        function showSection(id) {
+            sections.forEach(sectionId => {
+                const section = document.getElementById(sectionId);
+                if (section) {
+                    section.classList.add('hidden');
+                }
+            });
+            const targetSection = document.getElementById(id);
+            if (targetSection) {
+                targetSection.classList.remove('hidden');
+            }
+
+            // Esconde ou mostra o cabeçalho principal
+            const header = document.getElementById('main-header');
+            if (id === 'dashboard') {
+                if (header) {
+                    header.classList.add('hidden');
+                }
+            } else {
+                if (header) {
+                    header.classList.remove('hidden');
+                }
+            }
+        }
+        
+        // --- Funções de Navegação e UI ---
+        function updateNavForAuthState(user) {
+            const loginBtn = document.getElementById('login-btn');
+            const registerBtn = document.getElementById('register-btn');
+            const dashboardBtn = document.getElementById('dashboard-btn');
+            const logoutBtn = document.getElementById('logout-btn');
+            const loginFooterLink = document.getElementById('login-footer-link');
+            const registerFooterLink = document.getElementById('register-footer-link');
+            const logoutFooterLink = document.getElementById('logout-footer-link');
+
+            if (user) {
+                if (loginBtn) loginBtn.classList.add('hidden');
+                if (registerBtn) registerBtn.classList.add('hidden');
+                if (dashboardBtn) dashboardBtn.classList.remove('hidden');
+                if (logoutBtn) logoutBtn.classList.remove('hidden');
+                if (loginFooterLink) loginFooterLink.classList.add('hidden');
+                if (registerFooterLink) registerFooterLink.classList.add('hidden');
+                if (logoutFooterLink) logoutFooterLink.classList.remove('hidden');
+            } else {
+                if (loginBtn) loginBtn.classList.remove('hidden');
+                if (registerBtn) registerBtn.classList.remove('hidden');
+                if (dashboardBtn) dashboardBtn.classList.add('hidden');
+                if (logoutBtn) logoutBtn.classList.add('hidden');
+                if (loginFooterLink) loginFooterLink.classList.remove('hidden');
+                if (registerFooterLink) registerFooterLink.classList.remove('hidden');
+                if (logoutFooterLink) logoutFooterLink.classList.add('hidden');
+            }
+        }
+
+        function updatePricingButtons(plan, isLoggedIn) {
+            const gratisActionDiv = document.getElementById('plan-gratis-action');
+            const proActionDiv = document.getElementById('plan-pro-action');
+
+            if (!gratisActionDiv || !proActionDiv) return;
+
+            if (!isLoggedIn) {
+                gratisActionDiv.innerHTML = `<a href="#register" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200 block text-center">Começar de Graça</a>`;
+                proActionDiv.innerHTML = `<a href="#register" class="w-full bg-white text-indigo-700 hover:bg-gray-200 font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200 block text-center">Falar com Vendas</a>`;
+            } else {
+                if (plan === 'gratis') {
+                    gratisActionDiv.innerHTML = `<span class="w-full bg-indigo-500 text-white font-bold py-3 px-8 rounded-full shadow-lg block text-center">Plano Ativo</span>`;
+                    proActionDiv.innerHTML = `<a href="#register" class="w-full bg-white text-indigo-700 hover:bg-gray-200 font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200 block text-center">Fazer Upgrade</a>`;
+                } else if (plan === 'pro') {
+                    gratisActionDiv.innerHTML = `<button disabled class="w-full btn-disabled font-bold py-3 px-8 rounded-full shadow-lg block text-center">Gestão no Dashboard</button>`;
+                    proActionDiv.innerHTML = `<span class="w-full bg-white text-indigo-700 font-bold py-3 px-8 rounded-full shadow-lg block text-center">Plano Ativo</span>`;
+                }
+            }
+        }
+
+
+        function showDashboardSection(id) {
+            document.querySelectorAll('#dashboard-nav a').forEach(link => {
+                link.classList.remove('active-link');
+            });
+            
+            const mainSection = document.getElementById('dashboard-main');
+            const techsSection = document.getElementById('manage-technicians');
+            const tasksSection = document.getElementById('manage-tasks');
+            const adminSection = document.getElementById('admin-panel');
+            const planSection = document.getElementById('plan-management');
+
+            if (mainSection) mainSection.classList.add('hidden');
+            if (techsSection) techsSection.classList.add('hidden');
+            if (tasksSection) tasksSection.classList.add('hidden');
+            if (adminSection) adminSection.classList.add('hidden');
+            if (planSection) planSection.classList.add('hidden');
+            
+            const targetSection = document.getElementById(id);
+            if (targetSection) {
+                targetSection.classList.remove('hidden');
+                activeDashboardSection = id;
+            }
+            
+            const activeLink = document.querySelector(`#dashboard-nav a[href="#${id}"]`);
+            if (activeLink) {
+                activeLink.classList.add('active-link');
+            }
+        }
+
+        function showTermsModal(event) {
+            event.preventDefault();
+            const modal = document.getElementById('terms-modal');
+            if (modal) modal.classList.remove('hidden');
+        }
+
+        function hideTermsModal() {
+            const modal = document.getElementById('terms-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function showMessageModal(title, message, isError = false) {
+            const titleEl = document.getElementById('message-title');
+            const textEl = document.getElementById('message-text');
+            const modal = document.getElementById('message-modal');
+            
+            if (titleEl) titleEl.textContent = title;
+            if (textEl) textEl.textContent = message;
+            if (modal) modal.classList.remove('hidden');
+
+            if (titleEl) {
+                if (isError) {
+                    titleEl.classList.add('text-red-600');
+                    titleEl.classList.remove('text-green-600');
+                } else {
+                    titleEl.classList.add('text-green-600');
+                    titleEl.classList.remove('text-red-600');
+                }
+            }
+        }
+
+        function hideMessageModal() {
+            const modal = document.getElementById('message-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+        
+        // Expor funções para o contexto global para que possam ser chamadas a partir do HTML
+        window.showSection = showSection;
+        window.showDashboardSection = showDashboardSection;
+        window.showTermsModal = showTermsModal;
+        window.hideTermsModal = hideTermsModal;
+        window.hideMessageModal = hideMessageModal;
+        window.handleLogout = handleLogout;
+        window.addTechnician = addTechnician;
+        window.deleteTechnician = deleteTechnician;
+        window.updateTaskStatus = updateTaskStatus;
+        window.generateTaskDescription = generateTaskDescription;
+        window.handleRegistration = handleRegistration;
+        window.handleInviteRegistration = handleInviteRegistration;
+        window.handleLogin = handleLogin;
+        window.handleDemoSubmission = handleDemoSubmission;
+        window.handleContactSubmission = handleContactSubmission;
+        window.addTask = addTask;
+        window.handleCompanyUpdate = handleCompanyUpdate;
+
+        // Lidar com cliques em links de navegação para mostrar a secção correta
+        document.querySelectorAll('nav a, footer a').forEach(link => {
+            link.addEventListener('click', (e) => {
+                const targetId = e.target.getAttribute('href').substring(1);
+                if (targetId && sections.includes(targetId)) {
+                     showSection(targetId);
+                }
+            });
+        });
+        
+        document.querySelectorAll('#dashboard-nav a').forEach(link => {
+            link.addEventListener('click', (e) => {
+                e.preventDefault();
+                const targetId = e.target.getAttribute('href').substring(1);
+                if (targetId) {
+                    showDashboardSection(targetId);
+                }
+            });
+        });
+
+        // Mostra a secção de registo ou login com base no hash da URL
+        window.addEventListener('load', () => {
+            const hash = window.location.hash.substring(1);
+            if (hash && sections.includes(hash)) {
+                showSection(hash);
+            } else {
+                showSection('home');
+            }
+        });
+        
+        // Event listener para o botão de geração de tarefa
+        document.addEventListener('DOMContentLoaded', () => {
+            const generateButton = document.getElementById('generate-ai-task');
+            if (generateButton) {
+                generateButton.addEventListener('click', generateTaskDescription);
+            }
+        });
+
+        // --- Funções Firebase ---
+
+        // Funções de Autenticação
+        async function handleRegistration(event) {
+            event.preventDefault();
+            const fullName = document.getElementById('full-name').value;
+            const email = document.getElementById('email').value;
+            const companyName = document.getElementById('company-name').value;
+            const subdomain = document.getElementById('subdomain').value;
+            const plan = document.getElementById('plan').value;
+            const password = document.getElementById('password').value;
+            const confirmPassword = document.getElementById('confirm-password').value;
+            const termsAccepted = document.getElementById('terms-checkbox').checked;
+
+            if (password !== confirmPassword) {
+                showMessageModal("Erro de Registo", "As palavras-passe não coincidem.", true);
+                return;
+            }
+            if (password.length < 8) {
+                showMessageModal("Erro de Registo", "A palavra-passe deve ter no mínimo 8 caracteres.", true);
+                return;
+            }
+            const subdomainRegex = /^[a-z0-9-]+$/;
+            if (!subdomainRegex.test(subdomain)) {
+                showMessageModal("Erro de Registo", "O subdomínio só pode conter letras minúsculas, números e hífens.", true);
+                return;
+            }
+            if (!termsAccepted) {
+                showMessageModal("Erro de Registo", "É necessário aceitar os Termos e Condições.", true);
+                return;
+            }
+
+            try {
+                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                const user = userCredential.user;
+                
+                // 1. Cria um novo documento para o tenant (a empresa)
+                const tenantsCollectionRef = collection(db, `/artifacts/${appId}/tenants`);
+                const newTenantDocRef = await addDoc(tenantsCollectionRef, { 
+                    name: companyName,
+                    subdomain: subdomain,
+                    plan: plan,
+                    createdAt: new Date(),
+                    ownerId: user.uid // O proprietário do tenant é o usuário que o criou
+                });
+
+                // Pega o ID único do novo tenant
+                const tenantId = newTenantDocRef.id;
+
+                // 2. Cria o documento do usuário na subcoleção do tenant
+                const userDocRef = doc(db, `/artifacts/${appId}/tenants/${tenantId}/users`, user.uid);
+
+                // Define a role (função) do primeiro usuário como 'admin'
+                const role = 'admin';
+
+                await setDoc(userDocRef, {
+                    fullName, 
+                    email, 
+                    tenantId, // Vincula o usuário ao tenant
+                    role,
+                    createdAt: new Date()
+                });
+                
+                showMessageModal("Registo Bem-Sucedido", `Bem-vindo, ${fullName}! A sua conta e empresa foram criadas com sucesso.`, false);
+                setTimeout(() => { hideMessageModal(); showSection('login'); }, 2000);
+            } catch (error) {
+                let errorMessage;
+                switch (error.code) {
+                    case 'auth/email-already-in-use': errorMessage = "O email fornecido já está em uso."; break;
+                    case 'auth/invalid-email': errorMessage = "O email é inválido."; break;
+                    case 'auth/weak-password': errorMessage = "A palavra-passe é muito fraca."; break;
+                    default: errorMessage = "Erro ao registar. Por favor, tente novamente."; console.error("Erro de registo Firebase:", error);
+                }
+                showMessageModal("Erro de Registo", errorMessage, true);
+            }
+        }
+        
+        async function handleInviteRegistration(event) {
+            event.preventDefault();
+
+            const fullName = document.getElementById('invite-full-name').value;
+            const email = document.getElementById('invite-email').value;
+            const password = document.getElementById('invite-password').value;
+            const confirmPassword = document.getElementById('invite-confirm-password').value;
+
+            if (password !== confirmPassword) {
+                showMessageModal("Erro de Registo", "As palavras-passe não coincidem.", true);
+                return;
+            }
+
+            const urlParams = new URLSearchParams(window.location.search);
+            const inviteToken = urlParams.get('token');
+
+            if (!inviteToken) {
+                showMessageModal("Erro", "Token de convite inválido.", true);
+                return;
+            }
+
+            try {
+                // 1. Encontra e valida o convite no Firestore
+                const invitesQuery = query(collection(db, `/artifacts/${appId}/invites`), where("token", "==", inviteToken), where("status", "==", "pending"));
+                const invitesSnapshot = await getDocs(invitesQuery);
+                
+                if (invitesSnapshot.empty) {
+                    showMessageModal("Erro", "Token de convite inválido ou expirado.", true);
+                    return;
+                }
+
+                const inviteDoc = invitesSnapshot.docs[0];
+                const inviteData = inviteDoc.data();
+                const tenantId = inviteData.tenantId;
+
+                // 2. Cria o novo utilizador no Firebase Auth
+                const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                const user = userCredential.user;
+
+                // 3. Adiciona o utilizador à subcoleção de 'users' do tenant
+                const userDocRef = doc(db, `/artifacts/${appId}/tenants/${tenantId}/users`, user.uid);
+                await setDoc(userDocRef, {
+                    fullName,
+                    email,
+                    tenantId,
+                    role: inviteData.role,
+                    createdAt: new Date()
+                });
+                
+                // 4. Marca o convite como 'aceito'
+                await setDoc(doc(db, `/artifacts/${appId}/invites`, inviteDoc.id), { status: 'accepted' }, { merge: true });
+
+                // 5. Adiciona o técnico à subcoleção 'technicians' do tenant
+                const techniciansCol = collection(db, `/artifacts/${appId}/tenants/${tenantId}/technicians`);
+                await addDoc(techniciansCol, { fullName, email, createdAt: new Date() });
+
+                showMessageModal("Registo Concluído", "A sua conta foi criada com sucesso! A redirecionar para o dashboard...", false);
+                
+                // Redireciona para o dashboard após um breve atraso
+                setTimeout(() => {
+                    window.location.href = "#dashboard";
+                }, 1000);
+                
+            } catch (error) {
+                console.error("Erro no registo de convite:", error);
+                let errorMessage = "Erro ao registar. Por favor, tente novamente.";
+                if (error.code === 'auth/email-already-in-use') {
+                    errorMessage = "Este email já está registado.";
+                } else if (error.code === 'auth/weak-password') {
+                    errorMessage = "A palavra-passe é muito fraca.";
+                }
+                showMessageModal("Erro", errorMessage, true);
+            }
+        }
+
+
+        async function handleLogin(event) {
+            event.preventDefault();
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+                showMessageModal("Login Bem-Sucedido", "A entrar na sua conta...", false);
+            } catch (error) {
+                let errorMessage;
+                switch (error.code) {
+                    case 'auth/invalid-credential': errorMessage = "Credenciais incorretas. Por favor, tente novamente."; break;
+                    case 'auth/user-not-found':
+                    case 'auth/wrong-password': errorMessage = "Credenciais incorretas. Por favor, tente novamente."; break;
+                    default: errorMessage = "Ocorreu um erro no login. Por favor, verifique os seus dados."; console.error("Erro de login Firebase:", error);
+                }
+                showMessageModal("Erro de Login", errorMessage, true);
+            }
+        }
+
+        async function handleLogout() {
+            try {
+                await signOut(auth);
+                showMessageModal("Sessão Terminada", "Sessão terminada com sucesso.", false);
+                showSection('home');
+            } catch (error) {
+                showMessageModal("Erro ao Sair", "Ocorreu um erro ao terminar a sessão.", true);
+                console.error("Erro ao sair:", error);
+            }
+        }
+
+        // Funções para os Formulários de Marketing (Demo e Contacto)
+        async function handleDemoSubmission(event) {
+            event.preventDefault();
+            try {
+                const formData = {
+                    fullName: document.getElementById('demo-full-name').value,
+                    email: document.getElementById('demo-email').value,
+                    companyName: document.getElementById('demo-company-name').value,
+                    teamSize: document.getElementById('demo-team-size').value,
+                    message: document.getElementById('demo-message').value,
+                    timestamp: new Date()
+                };
+                const colRef = collection(db, `/artifacts/${appId}/public/data/demoRequests`);
+                await addDoc(colRef, formData);
+                showMessageModal("Pedido de Demonstração Enviado", "Obrigado! O seu pedido de demonstração foi enviado. Entraremos em contacto brevemente.", false);
+                event.target.reset();
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível enviar o seu pedido. Por favor, tente novamente.", true);
+                console.error("Erro ao enviar pedido de demo:", error);
+            }
+        }
+        
+        async function handleContactSubmission(event) {
+            event.preventDefault();
+            try {
+                const formData = {
+                    fullName: document.getElementById('contact-full-name').value,
+                    companyName: document.getElementById('contact-company-name').value,
+                    email: document.getElementById('contact-email').value,
+                    subject: document.getElementById('contact-subject').value,
+                    message: document.getElementById('contact-message').value,
+                    timestamp: new Date()
+                };
+                const colRef = collection(db, `/artifacts/${appId}/public/data/contactRequests`);
+                await addDoc(colRef, formData);
+                showMessageModal("Mensagem Enviada", "Obrigado! A sua mensagem foi enviada com sucesso.", false);
+                event.target.reset();
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível enviar a sua mensagem. Por favor, tente novamente.", true);
+                console.error("Erro ao enviar mensagem de contacto:", error);
+            }
+        }
+        
+        // Função para atualizar os dados da empresa
+        async function handleCompanyUpdate(event) {
+            event.preventDefault();
+
+            const newCompanyName = document.getElementById('edit-company-name').value;
+            const newSubdomain = document.getElementById('edit-subdomain').value;
+
+            const subdomainRegex = /^[a-z0-9-]+$/;
+            if (!subdomainRegex.test(newSubdomain)) {
+                showMessageModal("Erro de Edição", "O subdomínio só pode conter letras minúsculas, números e hífens.", true);
+                return;
+            }
+
+            try {
+                const companyDocRef = doc(db, `/artifacts/${appId}/tenants`, companyData.tenantId);
+                await setDoc(companyDocRef, { 
+                    name: newCompanyName,
+                    subdomain: newSubdomain
+                }, { merge: true });
+
+                showMessageModal("Sucesso", "Dados da empresa atualizados com sucesso.", false);
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível atualizar os dados da empresa. Por favor, tente novamente.", true);
+                console.error("Erro ao atualizar dados da empresa:", error);
+            }
+        }
+
+        // Funções para a Gestão de Técnicos e Tarefas
+        async function addTechnician(event) {
+            event.preventDefault();
+
+            if (companyData.plan === 'gratis' && technicians.length >= 3) {
+                showMessageModal("Limite Excedido", "O seu plano gratuito permite um máximo de 3 técnicos.", true);
+                return;
+            }
+
+            const fullName = document.getElementById('new-technician-name').value;
+            const email = document.getElementById('new-technician-email').value;
+
+            if (!fullName || !email) {
+                showMessageModal("Erro", "Nome e email são obrigatórios.", true);
+                return;
+            }
+
+            try {
+                // Gera um token de convite único
+                const inviteToken = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+
+                // Adiciona um documento na coleção de convites
+                const invitesColRef = collection(db, `/artifacts/${appId}/invites`);
+                await addDoc(invitesColRef, {
+                    email: email,
+                    token: inviteToken,
+                    tenantId: companyData.tenantId, // Vincula o convite à empresa
+                    role: 'technician',
+                    status: 'pending',
+                    createdAt: new Date(),
+                    invitedBy: userData.fullName,
+                    invitedByEmail: userData.email,
+                    companyName: companyData.name
+                });
+
+                showMessageModal("Sucesso", `Convite enviado para ${fullName}. O técnico deverá registar-se através do link de convite.`, false);
+                document.getElementById('add-technician-form').reset();
+
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível enviar o convite. Por favor, tente novamente.", true);
+                console.error("Erro ao adicionar técnico:", error);
+            }
+        }
+
+        async function deleteTechnician(techId) {
+            // Usa o modal de mensagem em vez de confirm()
+            showMessageModal("Confirmação", "Tem a certeza que deseja apagar este técnico? Esta ação não pode ser desfeita.", false);
+            const okButton = document.querySelector('#message-modal button');
+            if(okButton) {
+                okButton.onclick = async () => {
+                    try {
+                        // Alterado para usar o tenantId
+                        const techDocRef = doc(db, `/artifacts/${appId}/tenants/${companyData.tenantId}/technicians`, techId);
+                        await deleteDoc(techDocRef);
+                        hideMessageModal();
+                        showMessageModal("Sucesso", "Técnico apagado com sucesso.", false);
+                    } catch (error) {
+                        hideMessageModal();
+                        showMessageModal("Erro", "Não foi possível apagar o técnico.", true);
+                        console.error("Erro ao apagar técnico:", error);
+                    }
+                };
+            }
+        }
+
+        async function addTask(event) {
+            event.preventDefault();
+            
+            if (companyData.plan === 'gratis' && tasks.length >= 5) {
+                showMessageModal("Limite Excedido", "O seu plano gratuito permite um máximo de 5 tarefas.", true);
+                return;
+            }
+            
+            const description = document.getElementById('task-description').value;
+            const location = document.getElementById('task-location').value;
+            const priority = document.getElementById('task-priority').value;
+            const technicianId = document.getElementById('assigned-technician').value;
+
+            if (!description || !location || !technicianId) {
+                showMessageModal("Erro", "Todos os campos são obrigatórios.", true);
+                return;
+            }
+            const assignedTechnician = technicians.find(t => t.id === technicianId);
+
+            try {
+                // Alterado para usar o tenantId
+                const tasksCol = collection(db, `/artifacts/${appId}/tenants/${companyData.tenantId}/tasks`);
+                await addDoc(tasksCol, { 
+                    description, 
+                    location, 
+                    priority, 
+                    assignedTechnician: { id: assignedTechnician.id, name: assignedTechnician.fullName },
+                    status: 'Pendente',
+                    createdAt: new Date() 
+                });
+                showMessageModal("Sucesso", "Tarefa adicionada com sucesso.", false);
+                document.getElementById('add-task-form').reset();
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível adicionar a tarefa.", true);
+                console.error("Erro ao adicionar tarefa:", error);
+            }
+        }
+
+        async function updateTaskStatus(taskId, newStatus) {
+            try {
+                // Alterado para usar o tenantId
+                const taskDocRef = doc(db, `/artifacts/${appId}/tenants/${companyData.tenantId}/tasks`, taskId);
+                await setDoc(taskDocRef, { status: newStatus }, { merge: true });
+                showMessageModal("Sucesso", "Estado da tarefa atualizado.", false);
+            } catch (error) {
+                showMessageModal("Erro", "Não foi possível atualizar a tarefa.", true);
+                console.error("Erro ao atualizar tarefa:", error);
+            }
+        }
+
+        // Nova função para gerar a descrição da tarefa usando a API Gemini
+        async function generateTaskDescription() {
+            const promptInput = document.getElementById('ai-task-prompt');
+            const taskDescriptionElement = document.getElementById('task-description');
+            const generateButton = document.getElementById('generate-ai-task');
+
+            if (!promptInput || !taskDescriptionElement || !generateButton) return;
+
+            const prompt = promptInput.value;
+            if (!prompt) {
+                showMessageModal("Erro", "Por favor, insira um comando para a IA.", true);
+                return;
+            }
+
+            // Exibir estado de carregamento
+            const originalButtonText = generateButton.innerHTML;
+            generateButton.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Gerando...';
+            generateButton.disabled = true;
+
+            try {
+                // Monta o payload para a API Gemini
+                const payload = {
+                    contents: [{
+                        parts: [{
+                            text: `Aja como um gestor de equipas técnicas. A partir do seguinte pedido, crie uma descrição de tarefa técnica detalhada em português (Portugal), que inclua os passos a realizar, as ferramentas necessárias e o objetivo final. O texto deve ser conciso e focado em ações. Pedido: "${prompt}"`
+                        }]
+                    }],
+                    tools: [{ "google_search": {} }],
+                    systemInstruction: {
+                        parts: [{
+                            text: "Você é um assistente especializado em gestão de equipas de campo. A sua missão é traduzir pedidos simples em instruções de trabalho claras, precisas e completas para um técnico. A resposta deve ser um parágrafo único, sem listas ou títulos, apenas o texto da descrição."
+                        }]
+                    }
+                };
+
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`Erro HTTP: ${response.status}`);
+                }
+
+                const result = await response.json();
+                const generatedText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (generatedText) {
+                    taskDescriptionElement.value = generatedText;
+                } else {
+                    throw new Error("Resposta da API vazia.");
+                }
+
+            } catch (error) {
+                console.error("Erro ao gerar a descrição da tarefa:", error);
+                showMessageModal("Erro de Geração", "Não foi possível gerar a descrição. Por favor, tente novamente.", true);
+            } finally {
+                // Restaurar o botão
+                generateButton.innerHTML = originalButtonText;
+                generateButton.disabled = false;
+            }
+        }
+
+        function renderTechnicians() {
+            const listElement = document.getElementById('technicians-list');
+            if (!listElement) return;
+
+            listElement.innerHTML = '';
+            if (technicians.length === 0) {
+                listElement.innerHTML = '<p class="text-gray-500">Nenhum técnico adicionado ainda.</p>';
+                return;
+            }
+            technicians.forEach(tech => {
+                listElement.innerHTML += `
+                    <li class="flex justify-between items-center bg-gray-50 p-4 rounded-lg shadow-sm mb-2">
+                        <div>
+                            <p class="font-semibold text-gray-800">${tech.fullName}</p>
+                            <p class="text-sm text-gray-500">${tech.email}</p>
+                        </div>
+                        <button onclick="deleteTechnician('${tech.id}')" class="bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-colors duration-200">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </li>
+                `;
+            });
+        }
+
+        function renderTasks() {
+            const listElement = document.getElementById('tasks-list');
+            const technicianSelect = document.getElementById('assigned-technician');
+
+            if (!listElement || !technicianSelect) return;
+            
+            listElement.innerHTML = '';
+            technicianSelect.innerHTML = '<option value="" disabled selected>Selecionar Técnico</option>';
+            
+            // Popula o dropdown de técnicos
+            technicians.forEach(tech => {
+                const option = document.createElement('option');
+                option.value = tech.id;
+                option.textContent = tech.fullName;
+                technicianSelect.appendChild(option);
+            });
+
+            if (tasks.length === 0) {
+                listElement.innerHTML = '<p class="text-gray-500">Nenhuma tarefa adicionada ainda.</p>';
+                return;
+            }
+            
+            const statusColors = {
+                'Pendente': 'bg-red-100 text-red-800',
+                'Em Progresso': 'bg-yellow-100 text-yellow-800',
+                'Completa': 'bg-green-100 text-green-800'
+            };
+
+            tasks.forEach(task => {
+                listElement.innerHTML += `
+                    <div class="bg-white p-6 rounded-lg shadow-md mb-4">
+                        <div class="flex justify-between items-center mb-2">
+                            <h4 class="text-lg font-bold text-gray-800">${task.description}</h4>
+                            <span class="text-sm font-semibold px-2 py-1 rounded-full ${statusColors[task.status]}">${task.status}</span>
+                        </div>
+                        <p class="text-gray-600 mb-2"><i class="fas fa-user-circle mr-2"></i>Técnico: ${task.assignedTechnician.name}</p>
+                        <p class="text-gray-600 mb-4"><i class="fas fa-map-marker-alt mr-2"></i>Localização: ${task.location}</p>
+                        <div class="flex space-x-2">
+                            <button onclick="updateTaskStatus('${task.id}', 'Pendente')" class="text-sm px-4 py-2 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors">Pendente</button>
+                            <button onclick="updateTaskStatus('${task.id}', 'Em Progresso')" class="text-sm px-4 py-2 rounded-full bg-yellow-500 text-white hover:bg-yellow-600 transition-colors">Em Progresso</button>
+                            <button onclick="updateTaskStatus('${task.id}', 'Completa')" class="text-sm px-4 py-2 rounded-full bg-green-500 text-white hover:bg-green-600 transition-colors">Completa</button>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        // --- Listeners do Firebase ---
+        onAuthStateChanged(auth, async (user) => {
+            updateNavForAuthState(user);
+            const urlParams = new URLSearchParams(window.location.search);
+            const inviteToken = urlParams.get('token');
+
+            if (user) {
+                // Usuário logado, tenta carregar o dashboard
+                try {
+                    const userDocRef = doc(db, `/artifacts/${appId}/tenants/${user.uid}/users`, user.uid);
+                    let userDocSnap = await getDoc(userDocRef);
+
+                    if (!userDocSnap.exists()) {
+                        const genericUserDocRef = doc(db, `/artifacts/${appId}/users`, user.uid);
+                        userDocSnap = await getDoc(genericUserDocRef);
+                    }
+                    
+                    if (userDocSnap.exists()) {
+                        userData = userDocSnap.data();
+                        const tenantId = userData.tenantId;
+                        const tenantDocRef = doc(db, `/artifacts/${appId}/tenants`, tenantId);
+                        const tenantDocSnap = await getDoc(tenantDocRef);
+                        
+                        if (tenantDocSnap.exists()) {
+                            companyData = tenantDocSnap.data();
+                        } else {
+                            console.error("Nenhum documento de empresa (tenant) encontrado.");
+                            showSection('home');
+                            return;
+                        }
+
+                        const userFullNameEl = document.getElementById('user-full-name');
+                        const companyNameEl = document.getElementById('company-name-display');
+                        const companySubdomainEl = document.getElementById('company-subdomain-display');
+                        const companyPlanEl = document.getElementById('company-plan-display');
+                        const userIdEl = document.getElementById('user-id-display');
+                        const adminNavLink = document.getElementById('admin-nav-link');
+                        const editCompanyNameEl = document.getElementById('edit-company-name');
+                        const editSubdomainEl = document.getElementById('edit-subdomain');
+                        const currentPlanEl = document.getElementById('current-plan-display');
+
+                        if (userFullNameEl) userFullNameEl.textContent = userData.fullName;
+                        if (companyNameEl) companyNameEl.textContent = companyData.name;
+                        if (companySubdomainEl) companySubdomainEl.textContent = `${companyData.subdomain}.easynotes.com`;
+                        if (companyPlanEl) companyPlanEl.textContent = companyData.plan;
+                        if (userIdEl) userIdEl.textContent = user.uid;
+                        
+                        if (editCompanyNameEl) editCompanyNameEl.value = companyData.name;
+                        if (editSubdomainEl) editSubdomainEl.value = companyData.subdomain;
+                        if (currentPlanEl) currentPlanEl.textContent = companyData.plan;
+
+                        if (adminNavLink) {
+                            if (userData.role === 'admin') {
+                                adminNavLink.classList.remove('hidden');
+                            } else {
+                                adminNavLink.classList.add('hidden');
+                            }
+                        }
+                        
+                        showSection('dashboard');
+                        showDashboardSection(activeDashboardSection);
+                        
+                        onSnapshot(collection(db, `/artifacts/${appId}/tenants/${tenantId}/technicians`), (snapshot) => {
+                            technicians = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                            renderTechnicians();
+                            renderTasks();
+                        });
+                        
+                        onSnapshot(collection(db, `/artifacts/${appId}/tenants/${tenantId}/tasks`), (snapshot) => {
+                            tasks = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                            renderTasks();
+                        });
+
+                    } else {
+                        console.log("Nenhum documento de usuário encontrado para este UID.");
+                        showSection('home');
+                    }
+                } catch (error) {
+                    console.error("Erro ao buscar dados do usuário/empresa:", error);
+                    showSection('home');
+                }
+            } else if (inviteToken) {
+                // Se o usuário não está logado mas há um token de convite
+                const invitesQuery = query(collection(db, `/artifacts/${appId}/invites`), where("token", "==", inviteToken), where("status", "==", "pending"));
+                const invitesSnapshot = await getDocs(invitesQuery);
+                
+                if (!invitesSnapshot.empty) {
+                    const inviteData = invitesSnapshot.docs[0].data();
+                    const inviteEmailEl = document.getElementById('invite-email');
+                    const inviteMessageEl = document.getElementById('invite-message');
+                    if (inviteEmailEl) inviteEmailEl.value = inviteData.email;
+                    if (inviteMessageEl) {
+                        inviteMessageEl.innerHTML = `Bem-vindo! A empresa **${inviteData.companyName}** convidou-o para se juntar à equipa como técnico. Por favor, crie a sua conta para começar.`;
+                    }
+                    showSection('invite-register');
+                } else {
+                    showMessageModal("Erro", "Token de convite inválido ou expirado.", true);
+                    showSection('register');
+                }
+            } else {
+                // Nenhum usuário logado e sem token de convite
+                const hash = window.location.hash.substring(1);
+                if (hash && sections.includes(hash)) {
+                    showSection(hash);
+                } else {
+                    showSection('home');
+                }
+            }
+            updatePricingButtons(companyData ? companyData.plan : null, !!user);
+        });
+
+        authenticateUser();
+    </script>
+</head>
+<body>
+    <header id="main-header" class="bg-indigo-700 text-white shadow-xl fixed top-0 w-full z-50">
+        <nav class="container mx-auto flex justify-between items-center p-4">
+            <a href="#home" class="text-2xl font-bold">EasyNotes Business</a>
+            <ul id="main-nav-links" class="flex space-x-6">
+                <li><a href="#home" class="hover:text-indigo-200 transition-colors duration-200">Início</a></li>
+                <li><a href="#features" class="hover:text-indigo-200 transition-colors duration-200">Funcionalidades</a></li>
+                <li><a href="#about-us" class="hover:text-indigo-200 transition-colors duration-200">Sobre nós</a></li>
+                <li><a href="#pricing" class="hover:text-indigo-200 transition-colors duration-200">Planos</a></li>
+                <li><a href="#demo" class="hover:text-indigo-200 transition-colors duration-200">Demonstração</a></li>
+                <li><a href="#contact" class="hover:text-indigo-200 transition-colors duration-200">Contactos</a></li>
+            </ul>
+            <div class="flex space-x-4">
+                <a href="#login" id="login-btn" class="bg-white text-indigo-700 font-bold py-2 px-6 rounded-full shadow-lg hover:bg-gray-200 transition-colors duration-200">Login</a>
+                <a href="#register" id="register-btn" class="bg-indigo-500 text-white font-bold py-2 px-6 rounded-full shadow-lg hover:bg-indigo-600 transition-colors duration-200">Registar</a>
+                <a href="#dashboard" id="dashboard-btn" class="bg-white text-indigo-700 font-bold py-2 px-6 rounded-full shadow-lg hover:bg-gray-200 transition-colors duration-200 hidden">Dashboard</a>
+                <button onclick="handleLogout()" id="logout-btn" class="bg-red-500 text-white font-bold py-2 px-6 rounded-full shadow-lg hover:bg-red-600 transition-colors duration-200 hidden">Sair</button>
+            </div>
+        </nav>
+    </header>
+
+    <main class="pt-16">
+        <section id="home" class="home-bg text-white flex flex-col md:flex-row items-center justify-center min-h-screen section-padding">
+            <div class="container mx-auto text-center md:text-left flex flex-col md:flex-row items-center justify-between home-content">
+                <div class="md:w-1/2 md:pr-10 mb-8 md:mb-0">
+                    <h1 class="text-5xl md:text-6xl font-extrabold leading-tight mb-4">Controlo Total para Administradores</h1>
+                    <p class="text-xl md:text-2xl mb-8 opacity-90">
+                        O EasyNotes Business oferece uma forma vasta e personalizada de distribuir notas e tarefas. Atribua-as a operadores e técnicos de forma flexível, com base na geolocalização ou em critérios específicos, garantindo uma gestão eficiente e detalhada da sua equipa.
+                    </p>
+                    <a href="#features" class="bg-white text-indigo-500 font-bold py-3 px-8 rounded-full shadow-lg hover:bg-gray-200 transition-colors duration-200">Descubra as Funcionalidades</a>
+                </div>
+                <div class="md:w-1/2">
+                    
+                </div>
+            </div>
+        </section>
+
+        <section id="features" class="bg-white section-padding hidden">
+            <div class="container mx-auto text-center">
+                <h2 class="text-4xl font-bold text-gray-800 mb-6">Funcionalidades Chave</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-clipboard-list text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Gestão de Notas e Tarefas</h3>
+                        <p class="text-gray-700">Crie e atribua "notas" (tarefas) de forma simples e intuitiva a cada técnico, mantendo o fluxo de trabalho organizado e eficiente.</p>
+                    </div>
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-map-marker-alt text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Atribuição por Localização</h3>
+                        <p class="text-gray-700">Atribua tarefas com base na localização atual dos seus técnicos, garantindo uma resposta mais rápida e um serviço otimizado.</p>
+                    </div>
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-chart-line text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Controlo em Tempo Real</h3>
+                        <p class="text-gray-700">Monitorize o estado das tarefas em tempo real, acompanhando o progresso de cada membro da equipa e garantindo a conclusão dos trabalhos.</p>
+                    </div>
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-comments text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Comunicação Simplificada</h3>
+                        <p class="text-gray-700">Uma plataforma única para a comunicação fluida entre operadores e técnicos, evitando desencontros e melhorando a coordenação.</p>
+                    </div>
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-building text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Gestão de Empresas</h3>
+                        <p class="text-gray-700">Crie e gerencie a sua empresa na nossa plataforma, com total controlo sobre as suas equipas, clientes e operações.</p>
+                    </div>
+                    <div class="p-6 rounded-lg shadow-md hover:shadow-xl transition-shadow duration-300">
+                        <i class="fas fa-file-alt text-5xl text-indigo-500 mb-4"></i>
+                        <h3 class="text-2xl font-bold text-indigo-500 mb-2">Relatórios Detalhados</h3>
+                        <p class="text-gray-700">Gere relatórios de desempenho e produtividade para tomar decisões estratégicas mais informadas e otimizar os seus recursos.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="about-us" class="bg-gray-100 section-padding hidden">
+            <div class="container mx-auto text-center md:text-left flex flex-col md:flex-row-reverse items-center justify-between">
+                <div class="md:w-1/2 md:pl-10 mb-8 md:mb-0">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6">Sobre nós</h2>
+                    <p class="text-lg text-gray-600 mb-8">
+                        Na EasyNotes Business, acreditamos que a tecnologia deve servir para simplificar o trabalho. A nossa missão é fornecer às empresas uma ferramenta de gestão de equipas técnicas intuitiva e poderosa. Focamo-nos na eficiência e na comunicação, para que possa gerir as suas operações com total confiança. Estamos empenhados em inovar e crescer juntamente com os nossos clientes, para oferecer a melhor solução do mercado.
+                    </p>
+                    <a href="#demo" class="bg-indigo-500 text-white font-bold py-3 px-8 rounded-full shadow-lg hover:bg-indigo-600 transition-colors duration-200">Marcar uma Demonstração</a>
+                </div>
+                <div class="md:w-1/2">
+                    
+                </div>
+            </div>
+        </section>
+
+        <section id="pricing" class="bg-white section-padding hidden">
+            <div class="container mx-auto text-center">
+                <h2 class="text-4xl font-bold text-gray-800 mb-6">Escolha o seu Plano</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto">
+                    <div id="plan-gratis-card" class="bg-gray-100 p-8 rounded-xl shadow-lg border-2 border-transparent hover:border-indigo-500 transition-all duration-300">
+                        <h3 class="text-3xl font-bold text-indigo-500 mb-4">Grátis</h3>
+                        <p class="text-5xl font-extrabold text-gray-800 mb-6">€0 <span class="text-lg text-gray-500 font-normal">/ mês</span></p>
+                        <ul class="text-gray-700 text-left space-y-3 mb-8">
+                            <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i>Máximo de 3 técnicos</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i>Máximo de 5 tarefas por dia</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i>Gestão de empresas</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-green-500 mr-2"></i>Comunicação em tempo real</li>
+                        </ul>
+                        <div id="plan-gratis-action">
+                            <a href="#register" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200 block text-center">Começar de Graça</a>
+                        </div>
+                    </div>
+                    <div id="plan-pro-card" class="bg-indigo-700 text-white p-8 rounded-xl shadow-lg transform scale-105 border-2 border-indigo-700 hover:border-indigo-500 transition-all duration-300">
+                        <h3 class="text-3xl font-bold text-indigo-200 mb-4">Pro</h3>
+                        <p class="text-5xl font-extrabold mb-6">€99 <span class="text-lg font-normal">/ mês</span></p>
+                        <ul class="text-indigo-100 text-left space-y-3 mb-8">
+                            <li class="flex items-center"><i class="fas fa-check-circle text-indigo-200 mr-2"></i>Número ilimitado de técnicos</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-indigo-200 mr-2"></i>Número ilimitado de tarefas</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-indigo-200 mr-2"></i>Relatórios de desempenho avançados</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-indigo-200 mr-2"></i>Gestão de projetos avançada</li>
+                            <li class="flex items-center"><i class="fas fa-check-circle text-indigo-200 mr-2"></i>Suporte prioritário</li>
+                        </ul>
+                        <div id="plan-pro-action">
+                             <a href="#register" class="w-full bg-white text-indigo-700 hover:bg-gray-200 font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200 block text-center">Falar com Vendas</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="demo" class="bg-gray-100 section-padding hidden">
+            <div class="container mx-auto text-center md:text-left flex flex-col md:flex-row-reverse items-center justify-between">
+                <div class="md:w-1/2 pr-0 md:pr-10 mb-8 md:mb-0">
+                    
+                </div>
+                <div class="md:w-1/2">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6 text-center">Marque a Sua Demonstração</h2>
+                    <p class="text-lg text-gray-600 mb-8 text-center">
+                        Preencha o formulário para agendar uma demonstração personalizada e veja como podemos ajudar a sua empresa a crescer.
+                    </p>
+                    <form onsubmit="handleDemoSubmission(event)" class="space-y-4">
+                        <div>
+                            <input type="text" id="demo-full-name" placeholder="Nome Completo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="email" id="demo-email" placeholder="Endereço de Email Corporativo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="text" id="demo-company-name" placeholder="Nome da Empresa" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <select id="demo-team-size" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                <option value="" disabled selected>Número de Técnicos na Equipa</option>
+                                <option value="1-10">1-10</option>
+                                <option value="11-50">11-50</option>
+                                <option value="51-200">51-200</option>
+                                <option value="200+">Mais de 200</option>
+                            </select>
+                        </div>
+                        <div>
+                            <textarea id="demo-message" placeholder="Fale-nos sobre as suas necessidades (opcional)" rows="3" class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200"></textarea>
+                        </div>
+                        <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">Solicitar Demonstração</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+
+        <section id="contact" class="bg-white section-padding hidden">
+            <div class="container mx-auto text-center md:text-left flex flex-col md:flex-row items-center justify-between">
+                <div class="md:w-1/2 pr-0 md:pr-10 mb-8 md:mb-0">
+                    
+                </div>
+                <div class="md:w-1/2">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6 text-center">Vamos Conversar</h2>
+                    <p class="text-lg text-gray-600 mb-8 text-center">
+                        Para questões gerais ou outros assuntos, preencha o formulário e entraremos em contacto consigo.
+                    </p>
+                    <form onsubmit="handleContactSubmission(event)" class="space-y-4">
+                        <div>
+                            <input type="text" id="contact-full-name" placeholder="Nome Completo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="text" id="contact-company-name" placeholder="Nome da Empresa (opcional)" class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="email" id="contact-email" placeholder="Endereço de Email" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="text" id="contact-subject" placeholder="Assunto (opcional)" class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <textarea id="contact-message" placeholder="A sua mensagem" rows="5" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200"></textarea>
+                        </div>
+                        <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">Enviar Mensagem</button>
+                    </form>
+                    <div class="mt-8 text-left text-gray-600">
+                        <p><strong>Morada:</strong> Rua Exemplo, 123, 1000-000 Lisboa</p>
+                        <p><strong>Telefone:</strong> +351 912 345 678</p>
+                        <p><strong>Email:</strong> contacto@easy-notes-business.com</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="register" class="bg-gray-100 section-padding min-h-screen flex items-center justify-center hidden">
+            <div class="container mx-auto text-center">
+                <div class="bg-white p-8 md:p-12 rounded-xl shadow-2xl max-w-2xl mx-auto">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6">Criar a sua Conta</h2>
+                    <p class="text-lg text-gray-600 mb-8">
+                        Registe-se para começar a otimizar a gestão da sua empresa e das suas operações.
+                    </p>
+                    <form onsubmit="handleRegistration(event)" class="space-y-6">
+                        <div>
+                            <input type="text" id="full-name" placeholder="Nome Completo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="email" id="email" placeholder="Endereço de Email" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="text" id="company-name" placeholder="Nome da Empresa" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <div class="relative">
+                                <input type="text" id="subdomain" placeholder="Subdomínio" required class="w-full pr-32 p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                <span class="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400">.easynotes.com</span>
+                            </div>
+                            <p class="text-sm text-gray-500 mt-2 text-left">O seu endereço de acesso será **[seu-subdomínio].easynotes.com**</p>
+                        </div>
+                        <div>
+                            <select id="plan" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                <option value="" disabled selected>Selecionar Plano</option>
+                                <option value="gratis">Grátis</option>
+                                <option value="pro">Pro</option>
+                            </select>
+                        </div>
+                        <div>
+                            <input type="password" id="password" placeholder="Palavra-passe (mínimo 8 caracteres)" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="password" id="confirm-password" placeholder="Confirmar Palavra-passe" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div class="flex items-center justify-center">
+                            <input type="checkbox" id="terms-checkbox" required class="mr-2">
+                            <label for="terms-checkbox" class="text-sm text-gray-600">Concordo com os <a href="#" onclick="showTermsModal(event)" class="text-indigo-500 font-medium hover:underline">Termos e Condições</a></label>
+                        </div>
+                        <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-4 px-8 rounded-full shadow-lg transition-colors duration-200">Registar</button>
+                    </form>
+                    <div class="mt-4 text-center">
+                        <p class="text-gray-600">Já tem conta? <a href="#login" class="text-indigo-500 font-medium hover:underline">Iniciar Sessão</a></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="invite-register" class="bg-gray-100 section-padding min-h-screen flex items-center justify-center hidden">
+            <div class="container mx-auto text-center">
+                <div class="bg-white p-8 md:p-12 rounded-xl shadow-2xl max-w-2xl mx-auto">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6">Aceite o seu Convite</h2>
+                    <p id="invite-message" class="text-lg text-gray-600 mb-8">
+                        Bem-vindo! A empresa convidou-o para se juntar à equipa como técnico. Por favor, crie a sua conta para começar.
+                    </p>
+                    <form onsubmit="handleInviteRegistration(event)" class="space-y-6">
+                        <div>
+                            <input type="text" id="invite-full-name" placeholder="Nome Completo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="email" id="invite-email" placeholder="Endereço de Email" required readonly class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200 bg-gray-200 cursor-not-allowed">
+                        </div>
+                        <div>
+                            <input type="password" id="invite-password" placeholder="Palavra-passe (mínimo 8 caracteres)" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="password" id="invite-confirm-password" placeholder="Confirmar Palavra-passe" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-4 px-8 rounded-full shadow-lg transition-colors duration-200">Criar Conta e Entrar</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+
+        <section id="login" class="bg-white section-padding min-h-screen flex items-center justify-center hidden">
+            <div class="container mx-auto text-center">
+                <div class="bg-gray-100 p-8 md:p-12 rounded-xl shadow-2xl max-w-md mx-auto">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6">Iniciar Sessão</h2>
+                    <p class="text-lg text-gray-600 mb-8">
+                        Bem-vindo de volta! Por favor, insira os seus dados.
+                    </p>
+                    <form onsubmit="handleLogin(event)" class="space-y-6">
+                        <div>
+                            <input type="email" id="login-email" placeholder="Endereço de Email" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <div>
+                            <input type="password" id="login-password" placeholder="Palavra-passe" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                        </div>
+                        <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-4 px-8 rounded-full shadow-lg transition-colors duration-200">Entrar</button>
+                    </form>
+                    <div class="mt-4 text-center">
+                        <p class="text-gray-600">Ainda não tem conta? <a href="#register" class="text-indigo-500 font-medium hover:underline">Registar-se</a></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="dashboard" class="dashboard-container bg-gray-100 hidden">
+            <aside class="w-64 bg-white p-6 shadow-xl fixed h-full hidden md:block sidebar">
+                <h3 class="text-2xl font-bold text-gray-800 mb-4">Dashboard</h3>
+                <nav id="dashboard-nav">
+                    <ul class="space-y-2">
+                        <li><a href="#dashboard-main" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-indigo-100 transition-colors duration-200"><i class="fas fa-home mr-2"></i>Início</a></li>
+                        <li><a href="#manage-technicians" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-indigo-100 transition-colors duration-200"><i class="fas fa-users-cog mr-2"></i>Gerir Técnicos</a></li>
+                        <li><a href="#manage-tasks" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-indigo-100 transition-colors duration-200"><i class="fas fa-tasks mr-2"></i>Gerir Tarefas</a></li>
+                        <li><a href="#plan-management" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-indigo-100 transition-colors duration-200"><i class="fas fa-sack-dollar mr-2"></i>Gestão de Plano</a></li>
+                        <li id="admin-nav-link" class="hidden">
+                            <a href="#admin-panel" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-red-100 transition-colors duration-200"><i class="fas fa-user-shield mr-2"></i>Painel de Admin</a>
+                        </li>
+                        <hr class="my-4 border-t border-gray-200" />
+                        <li><a href="#home" onclick="showSection('home')" class="block py-2 px-4 rounded-lg text-gray-700 hover:bg-indigo-100 transition-colors duration-200"><i class="fas fa-arrow-left mr-2"></i>Voltar ao Site</a></li>
+                        <li><a href="javascript:void(0)" onclick="handleLogout()" class="block py-2 px-4 rounded-lg text-red-500 hover:bg-red-100 transition-colors duration-200"><i class="fas fa-sign-out-alt mr-2"></i>Sair</a></li>
+                    </ul>
+                </nav>
+            </aside>
+            <div class="dashboard-content md:ml-64">
+                <div id="dashboard-main" class="bg-white p-8 md:p-12 rounded-xl shadow-2xl mx-auto">
+                    <h2 class="text-4xl font-bold text-gray-800 mb-6">Bem-vindo(a) de volta!</h2>
+                    <div class="mb-8 space-y-2">
+                        <p class="text-lg text-gray-600">Nome de Utilizador: <span id="user-full-name" class="font-bold text-indigo-700"></span></p>
+                        <p class="text-lg text-gray-600">Nome da Empresa: <span id="company-name-display" class="font-bold text-indigo-700"></span></p>
+                        <p class="text-lg text-gray-600">Subdomínio: <span id="company-subdomain-display" class="font-bold text-indigo-700"></span></p>
+                        <p class="text-lg text-gray-600">Plano: <span id="company-plan-display" class="font-bold text-indigo-700"></span></p>
+                        <p class="text-xs text-gray-500 mt-4">ID de Utilizador: <span id="user-id-display" class="break-all font-mono"></span></p>
+                    </div>
+                </div>
+
+                <div id="manage-technicians" class="hidden mt-8">
+                    <h2 class="text-3xl font-bold text-gray-800 mb-6">Gerir Técnicos</h2>
+                    <div class="bg-white p-8 rounded-xl shadow-md mb-8">
+                        <h3 class="text-2xl font-semibold mb-4">Adicionar Novo Técnico</h3>
+                        <form id="add-technician-form" onsubmit="addTechnician(event)" class="space-y-4">
+                            <input type="text" id="new-technician-name" placeholder="Nome Completo" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                            <input type="email" id="new-technician-email" placeholder="Email" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                            <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">Adicionar Técnico</button>
+                        </form>
+                    </div>
+                    <div class="bg-white p-8 rounded-xl shadow-md">
+                        <h3 class="text-2xl font-semibold mb-4">Lista de Técnicos</h3>
+                        <ul id="technicians-list" class="space-y-2"></ul>
+                    </div>
+                </div>
+
+                <div id="manage-tasks" class="hidden mt-8">
+                    <h2 class="text-3xl font-bold text-gray-800 mb-6">Gerir Tarefas</h2>
+                    <div class="bg-white p-8 rounded-xl shadow-md mb-8">
+                        <h3 class="text-2xl font-semibold mb-4">Adicionar Nova Tarefa</h3>
+                        <form id="add-task-form" onsubmit="addTask(event)" class="space-y-4">
+                            <div class="space-y-4">
+                                <h4 class="text-xl font-semibold text-gray-800">✨ Gerar Descrição com IA</h4>
+                                <p class="text-sm text-gray-600">Escreva um breve comando e a nossa IA irá criar uma descrição de tarefa detalhada.</p>
+                                <div class="flex space-x-2">
+                                    <input type="text" id="ai-task-prompt" placeholder="Ex: 'instalar um router' ou 'reparar impressora'" class="flex-1 p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                    <button type="button" id="generate-ai-task" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-colors duration-200">Gerar</button>
+                                </div>
+                            </div>
+                            <textarea id="task-description" placeholder="Descrição da Tarefa" rows="4" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200"></textarea>
+                            <input type="text" id="task-location" placeholder="Localização" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                            <select id="task-priority" class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                <option value="Baixa">Prioridade: Baixa</option>
+                                <option value="Média" selected>Prioridade: Média</option>
+                                <option value="Alta">Prioridade: Alta</option>
+                            </select>
+                            <select id="assigned-technician" required class="w-full p-4 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors duration-200">
+                                <option value="" disabled selected>Selecionar Técnico</option>
+                            </select>
+                            <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">Adicionar Tarefa</button>
+                        </form>
+                    </div>
+                    <div class="bg-white p-8 rounded-xl shadow-md">
+                        <h3 class="text-2xl font-semibold mb-4">Lista de Tarefas</h3>
+                        <div id="tasks-list"></div>
+                    </div>
+                </div>
+                
+                <div id="plan-management" class="hidden mt-8">
+                    <div class="bg-white p-8 rounded-xl shadow-md">
+                        <h2 class="text-3xl font-bold text-indigo-800 mb-6"><i class="fas fa-sack-dollar mr-2"></i>Gestão de Plano</h2>
+                        <p class="text-lg text-gray-600 mb-4">
+                            Aqui pode gerir o seu plano de subscrição e os detalhes da sua empresa.
+                        </p>
+
+                        <div class="bg-gray-50 p-6 rounded-lg shadow-inner mb-8">
+                            <h3 class="text-2xl font-bold text-gray-800 mb-4">Detalhes da Empresa</h3>
+                            <form id="edit-company-form" onsubmit="handleCompanyUpdate(event)" class="space-y-4">
+                                <div>
+                                    <label for="edit-company-name" class="block text-sm font-medium text-gray-700">Nome da Empresa</label>
+                                    <input type="text" id="edit-company-name" placeholder="Nome da Empresa" required class="mt-1 block w-full p-3 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                                </div>
+                                <div>
+                                    <label for="edit-subdomain" class="block text-sm font-medium text-gray-700">Subdomínio</label>
+                                    <div class="relative mt-1">
+                                        <input type="text" id="edit-subdomain" placeholder="Subdomínio" required class="block w-full pr-28 p-3 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                                        <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-sm text-gray-400">.easynotes.com</span>
+                                    </div>
+                                </div>
+                                <button type="submit" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">
+                                    Guardar Alterações
+                                </button>
+                            </form>
+                        </div>
+
+                        <p class="text-lg text-gray-600">
+                            A sua empresa tem atualmente o plano <span id="current-plan-display" class="font-bold text-indigo-700"></span>. Pode fazer o upgrade para o Plano Pro para obter mais funcionalidades.
+                        </p>
+                        <div class="mt-4">
+                            <a href="#pricing" class="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-colors duration-200">Fazer Upgrade</a>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="admin-panel" class="hidden mt-8">
+                    <div class="bg-white p-8 rounded-xl shadow-md">
+                        <h2 class="text-3xl font-bold text-red-800 mb-6"><i class="fas fa-user-shield mr-2"></i>Painel de Admin</h2>
+                        <p class="text-lg text-gray-600">
+                            Bem-vindo ao Painel de Admin. Esta área está reservada para gerir a sua aplicação.
+                            Aqui poderá, no futuro, aceder a relatórios de desempenho avançados, gerir planos de subscrição
+                            e configurar opções de segurança.
+                        </p>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+    </main>
+
+    <div id="terms-modal" class="fixed inset-0 bg-gray-600 bg-opacity-75 overflow-y-auto h-full w-full hidden flex items-center justify-center p-4 z-50">
+        <div class="relative bg-white rounded-lg shadow-xl max-w-2xl w-full mx-auto p-8 max-h-[80vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold text-gray-800 mb-4">Termos e Condições de Serviço</h3>
+            <div class="text-gray-600 text-sm space-y-4">
+                <p><strong>1. Aceitação dos Termos</strong></p>
+                <p>Ao aceder e utilizar a plataforma EasyNotes Business ("Plataforma"), o utilizador concorda em ficar vinculado a estes Termos e Condições de Serviço ("Termos"). Se não concordar com qualquer parte dos Termos, não deverá utilizar a Plataforma.</p>
+
+                <p><strong>2. Descrição do Serviço</strong></p>
+                <p>A EasyNotes Business é uma plataforma de software como serviço (SaaS) multi-tenant, projetada para a gestão de notas técnicas, colaboradores e clientes. A Plataforma facilita a comunicação e a colaboração entre operadores e técnicos de campo, permitindo a gestão eficiente de tarefas de assistência técnica.</p>
+
+                <p><strong>3. Utilização da Plataforma</strong></p>
+                <p>a. Acesso e Conta: O acesso à Plataforma requer o registo de uma conta de utilizador e a criação de uma empresa. O utilizador é responsável por manter a confidencialidade das suas credenciais de acesso.</p>
+                <p>b. Uso Aceitável: O utilizador compromete-se a não utilizar a Plataforma para fins ilegais, difamatórios, fraudulentos ou que infrinjam os direitos de terceiros. Qualquer uso indevido resultará na suspensão ou encerramento da conta.</p>
+
+                <p><strong>4. Segurança e Privacidade</strong></p>
+                <p>A segurança e privacidade dos seus dados são as nossas principais prioridades. Os dados são encriptados e armazenados de forma segura, com total isolamento entre os diferentes negócios (tenants). Para mais detalhes, consulte a nossa Política de Privacidade.</p>
+
+                <p><strong>5. Modificações aos Termos</strong></p>
+                <p>A EasyNotes Business reserva-se o direito de modificar estes Termos a qualquer momento. A utilização continuada da Plataforma após a publicação de modificações constitui a sua aceitação dos novos Termos.</p>
+            </div>
+            <div class="text-center mt-6">
+                <button onclick="hideTermsModal()" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors duration-200">Fechar</button>
+            </div>
+        </div>
+    </div>
+    
+    <div id="message-modal" class="fixed inset-0 bg-gray-600 bg-opacity-75 overflow-y-auto h-full w-full hidden flex items-center justify-center p-4 z-50">
+        <div class="relative bg-white rounded-lg shadow-xl max-w-sm w-full mx-auto p-8">
+            <h3 id="message-title" class="text-2xl font-bold mb-4"></h3>
+            <p id="message-text" class="text-gray-600"></p>
+            <div class="text-center mt-6">
+                <button onclick="hideMessageModal()" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors duration-200">OK</button>
+            </div>
+        </div>
+    </div>
+
+
+    <footer class="bg-gray-800 text-white py-8">
+        <div class="container mx-auto text-center">
+            <div class="mb-4">
+                <a href="#home" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Início</a>
+                <a href="#features" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Funcionalidades</a>
+                <a href="#about-us" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Sobre nós</a>
+                <a href="#pricing" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Planos</a>
+                <a href="#demo" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Demonstração</a>
+                <a href="#contact" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Contactos</a>
+                <a href="#login" id="login-footer-link" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Login</a>
+                <a href="#register" id="register-footer-link" class="mx-2 hover:text-indigo-200 transition-colors duration-200">Registar</a>
+                <a href="javascript:void(0)" onclick="handleLogout()" id="logout-footer-link" class="mx-2 hover:text-indigo-200 transition-colors duration-200 hidden">Sair</a>
+            </div>
+            <p>&copy; 2024 EasyNotes Business. Todos os direitos reservados.</p>
+        </div>
+    </footer>
+</body>
+</html>
